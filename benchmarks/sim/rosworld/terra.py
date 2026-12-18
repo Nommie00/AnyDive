@@ -113,9 +113,9 @@ class RequestBody(aiohttp.payload.JsonPayload):
             callback()
 
 
-def video_turn(video, state, prior, name):
+def video_turn(video, state, prior, name, event_notes):
     notes = ['User says: ' + text for text in prior]
-    text = JsonBlockProtocol.turn_text(state, event_notes=notes)
+    text = JsonBlockProtocol.turn_text(state, event_notes=[*notes, *event_notes])
     blocks = [{'type': 'input_text', 'text': text}]
     omitted = 0
     for stamp, frame in video:
@@ -132,10 +132,11 @@ def video_turn(video, state, prior, name):
 
 def build_turns(feedback, observations):
     turns = []
-    for video, state, answer, prior in observations:
-        turns.append(video_turn(video, state, prior, feedback['views']))
+    for video, state, answer, prior, notes in observations:
+        turns.append(video_turn(video, state, prior, feedback['views'], notes))
         turns.append(dict(role='assistant', content=answer))
-    turns.append(video_turn(feedback['video'], feedback['state'], feedback['prior_speech'], feedback['views']))
+    turns.append(video_turn(feedback['video'], feedback['state'], feedback['prior_speech'], feedback['views'],
+                            feedback['event_notes']))
     return turns
 
 

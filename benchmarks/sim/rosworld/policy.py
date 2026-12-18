@@ -87,7 +87,7 @@ async def first_command(client, model, prompt, frame, feedback, dual, hand=False
         'chat_template_kwargs': {'enable_thinking': model['thinking'],
                                  'reasoning_effort': 'medium' if model['thinking'] else 'none'},
         'messages': [{'role': 'system', 'content': prompt}, {'role': 'user', 'content': [
-            {'type': 'text', 'text': JsonBlockProtocol.turn_text(feedback['state'])},
+            {'type': 'text', 'text': JsonBlockProtocol.turn_text(feedback['state'], event_notes=feedback['event_notes'])},
             {'type': 'image_url', 'image_url': {'url': 'data:image/jpeg;base64,' + image}},
         ]}],
     }
@@ -134,7 +134,7 @@ class LiveDemo:
         self.rev = 0
         self.goal = ''
         self.status = 'Starting ROSWorld…'
-        self.feedback = ''
+        self.feedback = self.probe_rejection = ''
         self.steps = 0
         self.actions = 0
         self.frame_seq = 0
@@ -200,7 +200,7 @@ class LiveDemo:
             self.plan = self.last_latency = None
             self.preempt = False
             self.video.clear()
-            self.feedback = ''
+            self.feedback = self.probe_rejection = ''
             self.steps = 0
             for part in preceding:
                 self.record('user', part)
@@ -364,10 +364,6 @@ class LiveDemo:
                 start = prompt.index('## EXECUTION')
                 end = prompt.index('## RESPONSE FORMAT', start)
                 prompt = prompt[:start] + '## EXECUTION\n\n' + execution + '\n\n' + prompt[end:]
-        if feedback['retry_probe_range']:
-            prompt += ('\nThe previous proposal exceeded the probe range and was not executed. '
-                       'Continue the task from the latest observation with a smaller move (for example, '
-                       'a total displacement no greater than 7.5 cm).')
         retire = previous.cancel if previous else None
         try:
             async with self.slots:
@@ -412,7 +408,15 @@ class LiveDemo:
             feedback['views'] = feedback['views'].replace('PROBE', 'INDEX')
         feedback['start'] = monotonic()
         feedback['moving'] = self.pending is not None
-        feedback['retry_probe_range'] = self.probe_range_retries > 0
+        notes = []
+        if self.feedback:
+            notes.append(f'Latest completed action result: {self.feedback}')
+        if self.probe_rejection:
+            notes.append(f'The last proposed move was rejected and not executed: {self.probe_rejection} '
+                         'Use the latest observation and propose a smaller move (e.g. at most 7.5 cm total).')
+        if feedback['moving']:
+            notes.append('A robot action was still in progress at this observation.')
+        feedback['event_notes'] = notes
         if feedback['moving']:
             self.motion_requests += 1
         self.plan = feedback
@@ -560,6 +564,7 @@ class LiveDemo:
                     and self.probe_range_retries < MAX_PROBE_RANGE_RETRIES
                     and self.requests < self.config['interaction']['max_requests']):
                 self.probe_range_retries += 1
+                self.probe_rejection = str(exc)
                 self.status = 'Probe move exceeded 8 cm. Replanning…'
                 self.record('system', self.status)
                 return
@@ -568,6 +573,7 @@ class LiveDemo:
             self.record('error', self.status)
             return
         self.probe_range_retries = 0
+        self.probe_rejection = ''
         plan, self.plan = self.plan, None
         original = {'probe': {k: v/10 for k, v in zip(SCHEMA['probe'], args)}} if command == 'move' else args
         answer = plan.get('answer') or '```json\n' + json.dumps(original) + '\n```'
@@ -586,10 +592,10 @@ class LiveDemo:
                 corrected = adjusted != args
                 args = adjusted
             self.fine = franka_stream.fine_motion(command, args, arm_state, distance, angle)
-        self.observations.append((plan['video'], plan['state'], answer, plan['prior_speech']))
+        self.observations.append((plan['video'], plan['state'], answer, plan['prior_speech'], plan['event_notes']))
         if len(self.observations) >= self.image_turns:
-            video, state, text, prior = self.observations[-self.image_turns]
-            self.observations[-self.image_turns] = (tuple((t, None) for t,_ in video), state, text, prior)
+            video, state, text, prior, notes = self.observations[-self.image_turns]
+            self.observations[-self.image_turns] = (tuple((t, None) for t,_ in video), state, text, prior, notes)
         if corrected:
             self.record('system', 'Adjusted the remaining motion to the current pose.')
         self.dispatched = monotonic()
