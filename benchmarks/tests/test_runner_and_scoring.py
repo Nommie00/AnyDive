@@ -151,10 +151,13 @@ class RunnerAndScoringTests(unittest.IsolatedAsyncioTestCase):
             )
             with self.assertRaisesRegex(ValueError, "without its trajectory"):
                 await runner.run([])
-            traj.write_bytes(b'{"step": 1}\n')
-            with self.assertRaisesRegex(ValueError, "mismatched step"):
-                await runner.run([])
-            self.assertEqual(export.read_bytes(), original)
+            for invalid_step in (1, False, 0.0):
+                data = (json.dumps({"step": invalid_step}) + "\n").encode()
+                traj.write_bytes(data)
+                with self.assertRaisesRegex(ValueError, "mismatched step"):
+                    await runner.run([])
+                self.assertEqual(traj.read_bytes(), data)
+                self.assertEqual(export.read_bytes(), original)
             traj.write_bytes(b'{"step":')
             with patch.object(Path, "replace", side_effect=OSError("replace failed")):
                 with self.assertRaisesRegex(OSError, "replace failed"):
@@ -196,6 +199,40 @@ class RunnerAndScoringTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(f"95% Wilson CI {bounds}", lines[1])
 
         self.assertNotIn("Wilson", format_summary_table(summarize_records([])))
+
+    def test_score_rejects_wrong_or_mixed_steps_before_writing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "trajectories.jsonl"
+            output = Path(tmp) / "summary.json"
+            output.write_bytes(b"existing summary")
+            cases = [
+                ([0, 0], ["--step", "7"]),
+                ([7, 0], ["--step", "7"]),
+                ([7], []),
+                ([False], []),
+                ([0.0], []),
+            ]
+            for steps, args in cases:
+                with self.subTest(steps=steps, args=args):
+                    data = "".join(json.dumps({"step": s, "score": 1}) + "\n" for s in steps)
+                    source.write_text(data, encoding="utf-8")
+                    with patch("builtins.print") as emit:
+                        with self.assertRaisesRegex(SystemExit, "step mismatch"):
+                            cli_main(["score", str(source), *args, "--json-out", str(output)])
+                        emit.assert_not_called()
+                    self.assertEqual(source.read_text(encoding="utf-8"), data)
+                    self.assertEqual(output.read_bytes(), b"existing summary")
+
+    def test_score_matching_steps_and_legacy_records(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "eval_7.jsonl"
+            output = Path(tmp) / "summary.json"
+            source.write_text('{"step":7,"score":1}\n{"step":7,"score":0}\n', encoding="utf-8")
+            with patch("builtins.print"):
+                self.assertEqual(cli_main(["score", str(source), "--step", "7", "--json-out", str(output)]), 0)
+            result = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual((result["step"], result["episodes"], result["score"]), (7, 2, 0.5))
+            self.assertEqual(summarize_records([{"score": 1}])["step"], 0)
 
     def test_wilson_ci_and_cluster_plans(self) -> None:
         ci = wilson_ci(1482, 2000)

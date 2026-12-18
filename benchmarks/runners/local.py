@@ -40,7 +40,7 @@ def _resume_records(traj_path: Path, eval_path: Path, step: int) -> list[dict[st
                 # Only an unterminated last line can be an interrupted write.
                 truncate_at = source.tell() - len(line)
                 break
-            if not isinstance(record, dict) or record.get("step") != step:
+            if not isinstance(record, dict) or type(record.get("step")) is not int or record["step"] != step:
                 raise ValueError(f"Invalid trajectory or mismatched step in {traj_path}")
             records.append(record)
 

@@ -116,7 +116,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sc = sub.add_parser("score", help="Score trajectories.jsonl or eval_0.jsonl with Wilson 95%% CI.")
     sc.add_argument("jsonl_path", help="Path to trajectories.jsonl or eval_<step>.jsonl")
-    sc.add_argument("--step", type=int, default=0)
+    sc.add_argument("--step", type=int, default=0, help="Expected evaluation step for all records (default: 0).")
     sc.add_argument("--json-out", default=None, help="Optional path to write full summary JSON.")
 
     st = sub.add_parser(
@@ -425,7 +425,10 @@ def _cmd_cluster(args: argparse.Namespace) -> int:
 
 def _cmd_score(args: argparse.Namespace) -> int:
     records = load_jsonl_records(args.jsonl_path)
-    summary = summarize_records(records, step=args.step)
+    try:
+        summary = summarize_records(records, step=args.step)
+    except ValueError as exc:
+        raise SystemExit(f"Cannot score {args.jsonl_path}: {exc}") from None
     print(format_summary_table(summary))
     if args.json_out:
         Path(args.json_out).write_text(
