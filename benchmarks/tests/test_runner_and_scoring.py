@@ -136,6 +136,42 @@ class RunnerAndScoringTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(rerun, [])
                 self.assertEqual(load_jsonl_records(export), results)
 
+    async def test_resume_rejects_model_change_before_repairing_files(self) -> None:
+        episodes = [
+            EpisodeSpec(
+                benchmark="libero",
+                data_source="libero_goal",
+                env_class="benchmarks.sim.libero.sim_env.LiberoSimEnv",
+                env_args={"suite": "libero_goal", "task_id": i, "trial_id": 0},
+                index=i,
+            )
+            for i in range(2)
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            def runner(model: str, resume: bool) -> AsyncEvalRunner:
+                return AsyncEvalRunner(
+                    env_factory=lambda: LiberoBenchmarkEnv(backend=_FakeLiberoBackend(succeed_on_step=1)),
+                    agent=JsonPoseAgent(MockPolicyTransport(name=model)),
+                    output_dir=tmp,
+                    resume=resume,
+                )
+
+            await runner("model-a", False).run(episodes[:1])
+            traj = Path(tmp) / "trajectories.jsonl"
+            export = Path(tmp) / "eval_0.jsonl"
+            with traj.open("ab") as f:
+                f.write(b'{"step":')
+            export.write_bytes(b"partial")
+            before = (traj.read_bytes(), export.read_bytes())
+
+            with self.assertRaisesRegex(ValueError, "model mismatch"):
+                await runner("model-b", True).run(episodes)
+            self.assertEqual((traj.read_bytes(), export.read_bytes()), before)
+
+            summary = await runner("model-a", True).run(episodes)
+            self.assertEqual(summary["episodes"], 2)
+            self.assertEqual(len(load_jsonl_records(export)), 2)
+
     async def test_resume_preserves_export_on_recovery_failure(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             traj = Path(tmp) / "trajectories.jsonl"

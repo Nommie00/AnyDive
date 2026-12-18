@@ -22,7 +22,9 @@ def _episode_key(env_args: dict[str, Any]) -> str:
     return json.dumps(env_args, sort_keys=True)
 
 
-def _resume_records(traj_path: Path, eval_path: Path, step: int) -> list[dict[str, Any]]:
+def _resume_records(
+    traj_path: Path, eval_path: Path, step: int, model: str
+) -> list[dict[str, Any]]:
     """Treat the trajectory log as authoritative, even between the two writes."""
     records = []
     truncate_at = None
@@ -42,6 +44,12 @@ def _resume_records(traj_path: Path, eval_path: Path, step: int) -> list[dict[st
                 break
             if not isinstance(record, dict) or record.get("step") != step:
                 raise ValueError(f"Invalid trajectory or mismatched step in {traj_path}")
+            tag = record.get("run_tag")
+            if isinstance(tag, dict) and tag.get("model") and tag["model"] != model:
+                raise ValueError(
+                    f"Cannot resume {traj_path}: model mismatch "
+                    f"(saved {tag['model']!r}, requested {model!r}). Use a separate output directory."
+                )
             records.append(record)
 
     # Stage the complete export before changing either file. A crash between
@@ -103,7 +111,9 @@ class AsyncEvalRunner:
         if self.resume and not traj_path.exists() and eval_path.exists() and eval_path.stat().st_size:
             raise ValueError(f"Cannot resume {eval_path} without its trajectory log")
         if self.resume and traj_path.exists():
-            completed_records = _resume_records(traj_path, eval_path, self.step)
+            completed_records = _resume_records(
+                traj_path, eval_path, self.step, self.agent.transport.model_name
+            )
             for rec in completed_records:
                 if isinstance(rec.get("env_args"), dict):
                     completed_keys.add(_episode_key(rec["env_args"]))
