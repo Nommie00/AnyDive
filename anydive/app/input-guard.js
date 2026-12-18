@@ -136,11 +136,15 @@ function actionGuard({
 }) {
   const smart = usesSmartMovement(mode);
   const autonomous = pointerMode(mode) === "autonomous";
-  return async function check(target, { strict = false, align = false } = {}) {
+  return async function check(
+    target,
+    { strict = false, align = false, postedFrom } = {},
+  ) {
     if (smart && (!motion?.origin || distance(motion.origin, target))) {
       motion = smartMovement();
       motion(target);
     }
+    const landingDeadline = postedFrom && performance.now() + 300;
     let corrected = false,
       deadline;
     for (;;) {
@@ -153,6 +157,21 @@ function actionGuard({
         throw new Takeover(
           typeof reason === "string" ? reason : "Paused · You took control",
         );
+      // Quartz posts moves asynchronously. Only the unchanged pre-move
+      // position can be stale. Always check takeover and cancellation above.
+      if (
+        !strict &&
+        postedFrom &&
+        postedFrom.x === current.x &&
+        postedFrom.y === current.y &&
+        movedDuringAction(mode, target, current)
+      ) {
+        if (performance.now() >= landingDeadline)
+          throw new Takeover(movementPause);
+        await delay(10, null, { signal });
+        continue;
+      }
+      postedFrom = undefined;
       if (!smart || strict) {
         if (movedDuringAction(mode, target, current))
           throw new Takeover(movementPause);

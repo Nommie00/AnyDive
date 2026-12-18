@@ -1214,3 +1214,67 @@ test("Autonomous Pilot detects physical takeover between Tab and Enter", async (
     assert.deepEqual(ctx.events, ["tab"]);
   }
 });
+
+test("a posted macOS move can finish late, but never masks takeover or cancellation", async () => {
+  for (const event of [
+    "arrival",
+    "motion",
+    "click",
+    "key",
+    "cancel",
+    "display",
+    "sync",
+  ]) {
+    const ctx = env();
+    const ac = new AbortController();
+    ctx.postedMoves = event !== "sync";
+    let target,
+      reads = 0;
+    const original = ctx.point();
+    ctx.driver.move = (p) => {
+      target = p;
+    };
+    ctx.point = () => {
+      if (!target || ++reads === 1) return original;
+      if (event === "cancel") ac.abort();
+      if (event === "motion") return { x: 500, y: 200 };
+      return target;
+    };
+    ctx.driver.clickCount = () => Number(event === "click" && reads >= 2);
+    ctx.taken = () => event === "key" && reads >= 2 && "Keyboard input";
+    ctx.checkTarget = () => {
+      if (event === "display" && reads >= 2) throw Error("Display changed");
+    };
+    const task = run("click 900,800", ctx, ac);
+    if (event === "arrival") {
+      await task;
+      assert.deepEqual(ctx.events, [["click", 900, 800, "left", 1]]);
+    } else {
+      const reasons = {
+        motion: /Pointer moved/,
+        click: /Mouse click/,
+        key: /Keyboard input/,
+        cancel: { name: "AbortError" },
+        display: /Display changed/,
+        sync: /Pointer moved/,
+      };
+      await assert.rejects(task, reasons[event]);
+      assert.deepEqual(ctx.events, []);
+    }
+  }
+});
+
+test("returning to the starting point after a posted move lands still stops the click", async () => {
+  const ctx = env();
+  ctx.postedMoves = true;
+  const start = ctx.point();
+  const point = ctx.point;
+  let samples = 0;
+  ctx.point = () => {
+    if (!ctx.events.length) return start;
+    return ++samples === 2 ? point() : start;
+  };
+  await assert.rejects(run("click 900,800", ctx), /Pointer moved/);
+  assert.equal(samples, 3);
+  assert.deepEqual(ctx.events, [["move", 900, 800, false]]);
+});

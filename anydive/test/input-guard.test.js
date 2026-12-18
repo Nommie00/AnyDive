@@ -381,3 +381,55 @@ test("Autonomous checks clicks and keys while waiting for a pointer correction",
     );
   }
 });
+
+test("a delayed posted move only gets grace at its exact previous position", async () => {
+  const postedFrom = point(1467, 932);
+  const target = point(907, 491);
+  for (const mode of [
+    "autonomous",
+    "smart",
+    "sensitive",
+    "standard",
+    "controller",
+  ]) {
+    let reads = 0;
+    const check = actionGuard({
+      mode,
+      point: () => (++reads <= 2 ? { ...postedFrom } : target),
+      taken: () => false,
+      move: assert.fail,
+    });
+    assert.deepEqual(await check(target, { postedFrom }), target);
+    assert.equal(reads, 3);
+  }
+});
+
+test("a stale move times out without retrying or dispatching a click", async () => {
+  const postedFrom = point(0);
+  let reads = 0;
+  const check = actionGuard({
+    mode: "autonomous",
+    point: () => (++reads, postedFrom),
+    taken: () => false,
+    move: assert.fail,
+  });
+  await assert.rejects(check(point(80), { postedFrom, align: true }), Takeover);
+  assert.ok(reads > 1);
+});
+
+test("held input, an unrelated move or an unposted target gets no grace", async () => {
+  for (const options of [
+    { strict: true, postedFrom: point(0) },
+    { postedFrom: point(1) },
+    {},
+  ]) {
+    let reads = 0;
+    const check = actionGuard({
+      mode: "smart",
+      point: () => (++reads, point(0)),
+      taken: () => false,
+    });
+    await assert.rejects(check(point(300), options), Takeover);
+    assert.equal(reads, 1);
+  }
+});

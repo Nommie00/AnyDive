@@ -33,7 +33,8 @@ function location(s, p, b) {
 async function execute(steps, ctx, signal, receipt) {
   ctx.validate?.(steps);
   const { driver, bounds, point, mark, approve } = ctx;
-  let last = ctx.motion?.origin ?? point(),
+  let postedFrom,
+    last = ctx.motion?.origin ?? point(),
     down = false;
   const held = new Set();
   const clicks = ctx.clicks ?? watchClicks(driver);
@@ -50,9 +51,14 @@ async function execute(steps, ctx, signal, receipt) {
   });
   async function check(align = false) {
     do {
-      await inspect(last, { strict: down || held.size > 0, align });
+      const current = await inspect(last, {
+        strict: down || held.size > 0,
+        align,
+        postedFrom,
+      });
+      postedFrom = undefined;
       signal.throwIfAborted();
-      if (!ctx.hesitating?.()) return;
+      if (!ctx.hesitating?.()) return current;
       await delay(8, null, { signal });
     } while (true);
   }
@@ -82,7 +88,7 @@ async function execute(steps, ctx, signal, receipt) {
       : 0;
     const frames = Math.max(1, Math.ceil(ms / 10));
     for (let i = 1; i <= frames; i++) {
-      await check();
+      const previous = await check();
       const u = i / frames,
         t = u * u * (3 - 2 * u);
       last = {
@@ -90,6 +96,7 @@ async function execute(steps, ctx, signal, receipt) {
         y: Math.round(from.y + (to.y - from.y) * t),
       };
       driver.move(last, down);
+      if (ctx.postedMoves) postedFrom = previous;
       await delay(ms ? ms / frames : 8, null, { signal });
     }
     await check();
@@ -106,7 +113,7 @@ async function execute(steps, ctx, signal, receipt) {
           throw Error("Deletion cancelled");
         signal.throwIfAborted();
         last = point();
-        await check();
+        const previous = await check();
         if (
           (["click", "double", "right"].includes(s.action) &&
             s.x === undefined) ||
@@ -115,6 +122,7 @@ async function execute(steps, ctx, signal, receipt) {
           if (!inside(prior, bounds))
             throw Error("Move to the selected display first.");
           driver.move(prior, false);
+          if (ctx.postedMoves) postedFrom = previous;
           last = prior;
           await delay(12, null, { signal });
           await check();

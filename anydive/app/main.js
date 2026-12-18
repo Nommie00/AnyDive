@@ -879,7 +879,8 @@ async function execute(steps, localOnly, metrics, revision, progress) {
       : primary().bounds;
   const mode = pointerMode(config.pointerMode);
   let document;
-  let last = motion?.origin ?? (await cursor()),
+  let postedFrom,
+    last = motion?.origin ?? (await cursor()),
     result = "";
   const move = (p) =>
     driver.move(mac || driver.hypr ? p : screen.dipToScreenPoint(p));
@@ -906,7 +907,9 @@ async function execute(steps, localOnly, metrics, revision, progress) {
       clicks?.acknowledge();
       last = await cursor();
     }
-    return inspect(last, { align });
+    const current = await inspect(last, { align, postedFrom });
+    postedFrom = undefined;
+    return current;
   };
   const wait = async (ms) => {
     if (!usesSmartMovement(mode) || driver.hypr) return delay(ms);
@@ -1048,12 +1051,13 @@ async function execute(steps, localOnly, metrics, revision, progress) {
             ) || 1
           : 1;
       for (let i = 1; i <= frames; i++) {
-        await check();
+        const previous = await check();
         last = {
           x: Math.round(start.x + ((p.x - start.x) * i) / frames),
           y: Math.round(start.y + ((p.y - start.y) * i) / frames),
         };
         await move(last);
+        if (mac) postedFrom = previous;
         if (windows) tracePointer(last, "move");
         if (frames > 1) await delay(12);
       }
@@ -1220,6 +1224,7 @@ function pilotEnvironment(prepare) {
         throw Error("Allow Accessibility in Settings to control apps.");
       return {
         driver: windows ? windowsPilotDriver(this.firstWindow) : driver,
+        postedMoves: mac,
         ...(windows && {
           smoothClicks: true,
           validate: scoped() ? validateScope : undefined,
