@@ -29,9 +29,11 @@ BRAND_ASSETS = ('/anydive-dark.svg', '/anydive-icon.svg')
 BRAND_MEDIA = Path(__file__).resolve().parents[3] / 'docs' / 'media'
 
 SCHEMA = {'probe': ('x', 'y', 'z')}
+MAX_PROBE_RANGE_RETRIES = 2
 ENVIRONMENT = """Probe state is displacement since the start of this instruction. Each action is relative to the current position.
 In TOP, +x is right and +y is up. +z is away from the desk.
-Maximum displacement per turn: 8 cm. Resolution: 0.1 cm."""
+Each action must satisfy sqrt(x² + y² + z²) <= 8 cm, including after rounding each axis to 0.1 cm.
+Split longer moves into smaller steps and check the new observation after each one."""
 
 
 X5_ENVIRONMENT = (ROBODOJO_ENVIRONMENT_PROMPT.split('Ending:')[0] +
@@ -50,6 +52,10 @@ Use the visible keyboard, mouse and monitor for task feedback.
 Task: {instruction}"""
 
 
+class ProbeRangeError(ValueError):
+    pass
+
+
 def parse_command(text, dual=False, hand=False):
     if hand:
         blocks = JsonBlockProtocol.JSON_BLOCK_PATTERN.findall(text.rpartition('</think>')[2])
@@ -65,10 +71,10 @@ def parse_command(text, dual=False, hand=False):
     action = JsonBlockProtocol.extract_action(text, SCHEMA)['probe']
     values = [action[k] for k in SCHEMA['probe']]
     if math.hypot(*values) > 8:
-        raise ValueError('Probe displacement exceeds 8 cm.')
+        raise ProbeRangeError('Probe displacement exceeds 8 cm.')
     axes = tuple(round(v * 10) for v in values)
     if math.hypot(*axes) > 80:
-        raise ValueError('Rounded displacement exceeds 8 cm.')
+        raise ProbeRangeError('Rounded displacement exceeds 8 cm.')
     return 'move', axes
 
 
@@ -142,7 +148,7 @@ class LiveDemo:
         self.origin = None
         self.motion_requests = 0
         self.voice_context = []
-        self.requests = 0
+        self.requests = self.probe_range_retries = 0
         self.jobs = {}
         self.retired = None
         self.slots = asyncio.Semaphore(2)
@@ -178,7 +184,7 @@ class LiveDemo:
             if self.goal and not text and not (reset or clear):
                 self.record('system', 'Stop requested.')
             self.rev += 1
-            self.requests = 0
+            self.requests = self.probe_range_retries = 0
             if self.retired:
                 self.retired.cancel()
                 self.retired = None
@@ -358,6 +364,10 @@ class LiveDemo:
                 start = prompt.index('## EXECUTION')
                 end = prompt.index('## RESPONSE FORMAT', start)
                 prompt = prompt[:start] + '## EXECUTION\n\n' + execution + '\n\n' + prompt[end:]
+        if feedback['retry_probe_range']:
+            prompt += ('\nThe previous proposal exceeded the probe range and was not executed. '
+                       'Continue the task from the latest observation with a smaller move (for example, '
+                       'a total displacement no greater than 7.5 cm).')
         retire = previous.cancel if previous else None
         try:
             async with self.slots:
@@ -402,6 +412,7 @@ class LiveDemo:
             feedback['views'] = feedback['views'].replace('PROBE', 'INDEX')
         feedback['start'] = monotonic()
         feedback['moving'] = self.pending is not None
+        feedback['retry_probe_range'] = self.probe_range_retries > 0
         if feedback['moving']:
             self.motion_requests += 1
         self.plan = feedback
@@ -544,10 +555,19 @@ class LiveDemo:
         try:
             command, args = job.result()
         except (ValueError, OSError, KeyError, TypeError, httpx.HTTPError, aiohttp.ClientError) as exc:
+            self.plan = None
+            if (isinstance(exc, ProbeRangeError)
+                    and self.probe_range_retries < MAX_PROBE_RANGE_RETRIES
+                    and self.requests < self.config['interaction']['max_requests']):
+                self.probe_range_retries += 1
+                self.status = 'Probe move exceeded 8 cm. Replanning…'
+                self.record('system', self.status)
+                return
             self.goal = ''
             self.status = 'Model request timed out' if isinstance(exc, (TimeoutError, httpx.TimeoutException)) else f'Model error: {exc}'
             self.record('error', self.status)
             return
+        self.probe_range_retries = 0
         plan, self.plan = self.plan, None
         original = {'probe': {k: v/10 for k, v in zip(SCHEMA['probe'], args)}} if command == 'move' else args
         answer = plan.get('answer') or '```json\n' + json.dumps(original) + '\n```'

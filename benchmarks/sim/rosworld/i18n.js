@@ -1,4 +1,7 @@
 const chinese = {
+  'Probe move exceeded 8 cm. Replanning…': '探针位移超过 8 厘米，正在重新规划…',
+  'Probe displacement exceeds 8 cm.': '探针位移超过 8 厘米。',
+  'Rounded displacement exceeds 8 cm.': '取整后的探针位移超过 8 厘米。',
   'Interruption': '打断',
   'Session timeline': '会话时间轴',
   'Seconds before latest event · China time': '相对最新事件 · 秒 · 中国时间',
