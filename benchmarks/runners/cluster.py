@@ -44,7 +44,8 @@ def build_libero_cluster_plan(
     run_dir: str | None = None,
     work_dir: str | Path | None = None,
 ) -> ClusterEvalPlan:
-    _ = (draft_model_path, speculative_tokens, lmcache_l1_gb, eval_step)
+    _ = (draft_model_path, speculative_tokens, lmcache_l1_gb)
+    step_arg = f" --step {eval_step}" if eval_step else ""
     paths = SimRuntimePaths.resolve(work_dir)
     wd = paths.work_dir
     rr = paths.repo_root
@@ -74,11 +75,11 @@ def build_libero_cluster_plan(
             f'cd "{rr}" && WORK_DIR="{wd}" python3 -m benchmarks eval '
             f'--benchmark libero --backend ray --split "{episodes}" '
             f'--model "{model_path or "Qwen3-VL-27B"}" --concurrency {rollout_nnodes * 32} '
-            f'--output-dir "{out_dir}" --resume',
+            f'--output-dir "{out_dir}"{step_arg} --resume',
         ),
         (
             "Score finished trajectories with AnyDive unified scorer (Wilson 95% CI)",
-            f'cd "{rr}" && python3 -m benchmarks score "{out_dir}/trajectories.jsonl"',
+            f'cd "{rr}" && python3 -m benchmarks score "{out_dir}/trajectories.jsonl"{step_arg}',
         ),
     ]
     warnings = [
@@ -109,7 +110,8 @@ def build_robodojo_cluster_plan(
     run_dir: str | None = None,
     work_dir: str | Path | None = None,
 ) -> ClusterEvalPlan:
-    _ = (draft_model_path, speculative_tokens, lmcache_l1_gb, eval_step)
+    _ = (draft_model_path, speculative_tokens, lmcache_l1_gb)
+    step_arg = f" --step {eval_step}" if eval_step else ""
     paths = SimRuntimePaths.resolve(work_dir)
     wd = paths.work_dir
     rr = paths.repo_root
@@ -133,11 +135,11 @@ def build_robodojo_cluster_plan(
             f'cd "{rr}" && WORK_DIR="{wd}" python3 -m benchmarks eval '
             f'--benchmark robodojo --backend ray --split "{episodes}" '
             f'--model "{model_path or "Qwen3-VL-27B"}" '
-            f'--concurrency {sim_nnodes * 64} --output-dir "{out_dir}" --resume',
+            f'--concurrency {sim_nnodes * 64} --output-dir "{out_dir}"{step_arg} --resume',
         ),
         (
             "Score finished trajectories with AnyDive unified scorer (Wilson 95% CI)",
-            f'cd "{rr}" && python3 -m benchmarks score "{out_dir}/trajectories.jsonl"',
+            f'cd "{rr}" && python3 -m benchmarks score "{out_dir}/trajectories.jsonl"{step_arg}',
         ),
         (
             "Cleanup Ray, MPS daemons, and /dev/shm cache on both pods",

@@ -42,7 +42,7 @@ def _resume_records(
                 # Only an unterminated last line can be an interrupted write.
                 truncate_at = source.tell() - len(line)
                 break
-            if not isinstance(record, dict) or record.get("step") != step:
+            if not isinstance(record, dict) or type(record.get("step")) is not int or record["step"] != step:
                 raise ValueError(f"Invalid trajectory or mismatched step in {traj_path}")
             tag = record.get("run_tag")
             if isinstance(tag, dict) and tag.get("model") and tag["model"] != model:

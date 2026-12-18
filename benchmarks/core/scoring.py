@@ -78,7 +78,14 @@ def summarize_records(
     completion_tokens: list[int] = []
 
     detected_tag = run_tag
-    for rec in records:
+    for index, rec in enumerate(records, start=1):
+        # Legacy exports may lack a step. Never relabel an explicit one.
+        recorded_step = rec.get("step", step)
+        if type(recorded_step) is not int or recorded_step != step:
+            raise ValueError(
+                f"step mismatch at record {index}: found {recorded_step!r}, expected {step}. "
+                "Use a single evaluation step per file and match it with --step."
+            )
         score = float(rec.get("score", 0.0))
         source = str(rec.get("data_source", "default"))
         turns = int(rec.get("num_turns", 0))
