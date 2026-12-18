@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,7 +18,7 @@ from benchmarks.core.scoring import (
     wilson_ci,
 )
 from benchmarks.envs.libero.env import LiberoBenchmarkEnv
-from benchmarks.runners.cli import main as cli_main
+from benchmarks.runners.cli import build_parser, main as cli_main
 from benchmarks.runners.local import AsyncEvalRunner
 from benchmarks.runners.cluster import (
     build_libero_cluster_plan,
@@ -211,6 +212,16 @@ class RunnerAndScoringTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("setup_robodojo_sim_pod.sh", rd_txt)
         self.assertIn("start_robodojo_dual_ray.sh", rd_txt)
         self.assertIn("job-sim", rd_txt)
+
+    def test_cluster_plans_forward_eval_step(self) -> None:
+        for build in (build_libero_cluster_plan, build_robodojo_cluster_plan):
+            with self.subTest(builder=build.__name__):
+                plan = build(eval_step=7)
+                for command in ("eval", "score"):
+                    marker = f" -m benchmarks {command} "
+                    line, = [cmd for _, cmd in plan.steps if marker in cmd]
+                    args = build_parser().parse_args([command, *shlex.split(line.split(marker)[1])])
+                    self.assertEqual(args.step, 7)
 
     def test_cli_list_and_cluster(self) -> None:
         self.assertEqual(cli_main(["list"]), 0)
